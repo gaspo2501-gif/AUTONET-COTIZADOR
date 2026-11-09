@@ -87,7 +87,7 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({ filters, onChange, onC
     [countBy, filters.marca]
   );
   const years = React.useMemo(() => Array.from(new Set<number>(scopeVehicles.map((v) => v.anio).filter(Boolean))).sort((a, b) => b - a), [scopeVehicles]);
-  const ubs = React.useMemo(() => [...countBy((v) => v.ubicacion).entries()].sort((a, b) => b[1] - a[1]), [countBy]);
+  const ubs = React.useMemo(() => [...countBy((v) => v.ubCode || v.ubicacion).entries()].sort((a, b) => b[1] - a[1]), [countBy]);
   const empresas = React.useMemo(() => [...countBy((v) => v.empresa).entries()].sort((a, b) => b[1] - a[1]), [countBy]);
   const fuels = countBy((v) => v.combustible);
   const gears = countBy((v) => v.caja);

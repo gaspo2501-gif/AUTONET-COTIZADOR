@@ -1,5 +1,10 @@
 # Autonet Cotizador — Versión 2
 
+## Corrección: ubicación (Ub) desactualizada
+
+- Al actualizar el stock, un cambio de Ub solo se guardaba en uno de los campos internos; la app seguía mostrando la ubicación vieja (p. ej. AD362EI en Solalique cuando el PDF dice A = Autonet) y el siguiente PDF no lo detectaba como cambio.
+- Ahora el cambio de Ub actualiza todos los campos juntos (y el texto de observaciones; lo mismo con Empresa), la comparación detecta las unidades que quedaron con la Ub vieja, y tarjetas, tabla, ficha, filtros y Mis ventas muestran siempre la Ub del último PDF.
+
 ## Octava etapa: cliente en Mis ventas
 
 - Cada venta propia muestra el nombre del cliente del boleto (con DNI y teléfono) en Mis ventas y en Comisiones.

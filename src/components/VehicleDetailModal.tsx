@@ -64,7 +64,7 @@ export const VehicleDetailModal: React.FC<VehicleDetailModalProps> = ({
     vehicle.urlAutonetOriginal && vehicle.urlAutonetOriginal.startsWith('http')
   );
 
-  const ubInfo = getSituacionOperativaInfo(vehicle.ubicacion);
+  const ubInfo = getSituacionOperativaInfo(vehicle.ubCode || vehicle.ubicacion);
 
   const handleCopyShare = () => {
     const text = quoteService.formatVehicleShareMessage(vehicle);

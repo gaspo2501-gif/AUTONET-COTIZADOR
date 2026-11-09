@@ -72,7 +72,7 @@ export const VehicleTable: React.FC<VehicleTableProps> = ({ vehicles, onSelect, 
           </thead>
           <tbody className="divide-y divide-slate-100">
             {vehicles.map((v) => {
-              const ub = v.ubicacion ? getSituacionOperativaInfo(v.ubicacion) : null;
+              const ub = (v.ubCode || v.ubicacion) ? getSituacionOperativaInfo(v.ubCode || v.ubicacion) : null;
               const sold = v.estado === 'Vendido' || v.isHistorical;
               return (
                 <tr key={normalizePatent(v.patente) || v.id} className={`group hover:bg-action-50/40 transition-colors ${sold ? 'text-slate-500' : ''}`}>

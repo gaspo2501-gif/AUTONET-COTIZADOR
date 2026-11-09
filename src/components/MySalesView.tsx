@@ -553,7 +553,7 @@ export const MySalesView: React.FC<MySalesViewProps> = ({
 
                       {/* Situación (Ub) y Empresa */}
                       <td className="py-3.5 px-3 whitespace-nowrap text-slate-600">
-                        <div>{v.ubicacion || '—'}</div>
+                        <div>{v.ubCode || v.ubicacion || '—'}</div>
                         <div className="text-[10px] text-slate-400">{v.empresa || 'Autonet'}</div>
                       </td>
 

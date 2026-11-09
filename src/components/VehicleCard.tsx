@@ -30,7 +30,7 @@ export const VehicleCard: React.FC<VehicleCardProps> = React.memo(
     const sold = vehicle.estado === 'Vendido';
     const historical = isHistoricalVehicle(vehicle);
     const hasValidAutonetUrl = Boolean(vehicle.urlAutonetOriginal && vehicle.urlAutonetOriginal.startsWith('http'));
-    const ub = vehicle.ubicacion ? getSituacionOperativaInfo(vehicle.ubicacion) : null;
+    const ub = (vehicle.ubCode || vehicle.ubicacion) ? getSituacionOperativaInfo(vehicle.ubCode || vehicle.ubicacion) : null;
     const priceToConfirm = vehicle.precio === null || vehicle.precio === undefined;
 
     return (

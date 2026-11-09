@@ -1853,13 +1853,15 @@ export class PdfService {
         }
 
         // Ubicación / Situación operativa (Ub)
+        // Se compara contra los dos campos guardados (ubCode y ubicacion): si alguno quedó viejo, se corrige
         const incUbNorm = normalizeTextForComparison(incoming.ubCode);
         const existUbNorm = normalizeTextForComparison(existing.ubCode || existing.ubicacion);
-        if (incoming.ubCode && incUbNorm !== existUbNorm) {
+        const existUbShown = normalizeTextForComparison(existing.ubicacion || existing.ubCode);
+        if (incoming.ubCode && (incUbNorm !== existUbNorm || incUbNorm !== existUbShown)) {
           changes.push({
             campo: 'ubCode',
             etiqueta: 'Ubicación (Ub)',
-            valorAnterior: existing.ubCode || existing.ubicacion,
+            valorAnterior: existing.ubicacion || existing.ubCode,
             valorNuevo: incoming.ubCode,
           });
         }

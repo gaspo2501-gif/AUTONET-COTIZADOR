@@ -17,6 +17,7 @@ import { authService } from './authService';
 import { isFirebaseConfigured } from './firebase';
 import { normalizePatenteDocId } from '../utils/firestoreSanitizer';
 import { normalizePatent } from '../utils/vehicleIdentity';
+import { getSituacionOperativaInfo } from '../utils/autonetHelpers';
 
 const STOCK_STORAGE_KEY = 'autonet_stock_v2_real';
 const HISTORY_STORAGE_KEY = 'autonet_history_v2_real';
@@ -773,6 +774,19 @@ class StockService {
                     : Number(String(c.valorNuevo).replace(/[^0-9]/g, '')) || null;
                 newProps.precioEstado = newProps.precio ? 'DEFINIDO' : 'A_CONFIRMAR';
               }
+            } else if (c.campo === 'ubCode') {
+              // La ubicación vive en 3 campos: se actualizan juntos (antes quedaba "ubicacion" vieja y la app mostraba otra Ub)
+              const code = String(c.valorNuevo || '').trim().toUpperCase() || 'P';
+              const info = getSituacionOperativaInfo(code);
+              newProps.ubCode = code;
+              newProps.ubicacion = code;
+              newProps.ubLabel = info.shortLabel;
+              const obs = newProps.observaciones ?? existing.observaciones;
+              if (obs && /Ubicación: [^|]*/.test(obs)) newProps.observaciones = obs.replace(/Ubicación: [^|]*/, `Ubicación: ${info.label} `);
+            } else if (c.campo === 'empresa') {
+              newProps.empresa = c.valorNuevo;
+              const obs = newProps.observaciones ?? existing.observaciones;
+              if (obs && /Empresa: [^|]*/.test(obs)) newProps.observaciones = obs.replace(/Empresa: [^|]*/, `Empresa: ${c.valorNuevo} `);
             } else if (c.campo === 'criticoPdf') {
               newProps.criticoPdf = c.valorNuevo === true || c.valorNuevo === 'SÍ';
             } else if (c.campo === 'kilometraje') {
