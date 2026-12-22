@@ -1,5 +1,5 @@
 import React from 'react';
-import { FinancingOption, TradeIn, hasTradeIn, tradeInLabel } from '../services/quoteService';
+import { FinancingOption, TradeIn, hasTradeIn, tradeInLabel, optionGastos, optionParts, optionLabel } from '../services/quoteService';
 import { Vehicle } from '../types/stock';
 import { formatCurrency, formatKm } from '../utils/formatters';
 import { ADVISOR_INFO } from '../constants/advisor';
@@ -191,21 +191,32 @@ export const QuoteDocument: React.FC<QuoteDocumentProps> = ({
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-800">
                 {financingOptions.map((opt, index) => {
-                  const gastos = (opt.gastosOtorgamiento || 0) + (opt.gastosPrenda || 0);
+                  const gastos = optionGastos(opt);
+                  const parts = optionParts(opt);
                   return (
                     <tr key={index}>
-                      <td className="py-2 px-3 font-bold text-slate-900">{opt.entidad}</td>
+                      <td className="py-2 px-3 font-bold text-slate-900">
+                        {optionLabel(opt)}
+                        {parts.length > 1 && <span className="block text-[10px] font-semibold text-slate-500">financiación combinada</span>}
+                      </td>
                       <td className="py-2 px-3 text-right font-mono text-slate-900">
-                        {opt.montoFinanciado && opt.montoFinanciado > 0 ? formatCurrency(opt.montoFinanciado, vehicle.moneda || 'ARS') : '—'}
+                        {parts.map((p, i) => (
+                          <span key={i} className="block">
+                            {Number(p.montoFinanciado) > 0 ? formatCurrency(Number(p.montoFinanciado), vehicle.moneda || 'ARS') : '—'}
+                            {parts.length > 1 && <span className="text-[10px] text-slate-500"> {p.entidad}</span>}
+                          </span>
+                        ))}
                       </td>
                       <td className="py-2 px-3">
-                        {opt.cuotas > 0 ? `${opt.cuotas} cuotas` : '—'}
-                        {opt.cuotas > 0 && opt.montoCuota > 0 && (
-                          <span className="block text-[10px] text-slate-500">de {formatCurrency(opt.montoCuota, vehicle.moneda || 'ARS')}</span>
-                        )}
+                        {parts.map((p, i) => (
+                          <span key={i} className="block">
+                            {p.cuotas > 0 ? `${p.cuotas} cuotas` : '—'}
+                            {p.cuotas > 0 && p.montoCuota > 0 && <span className="text-[10px] text-slate-500"> de {formatCurrency(p.montoCuota, vehicle.moneda || 'ARS')}</span>}
+                          </span>
+                        ))}
                       </td>
                       <td className="py-2 px-3 text-right font-mono text-slate-700">
-                        {opt.conGastos ? formatCurrency(gastos, vehicle.moneda || 'ARS') : 'Sin gastos'}
+                        {parts.some((p) => p.conGastos) ? formatCurrency(gastos, vehicle.moneda || 'ARS') : 'Sin gastos'}
                       </td>
                       <td className="py-2 px-3 text-right font-mono font-black text-slate-950">
                         {opt.entregaMinima !== undefined ? formatCurrency(opt.entregaMinima, vehicle.moneda || 'ARS') : '—'}

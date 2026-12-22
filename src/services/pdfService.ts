@@ -910,6 +910,7 @@ export class PdfService {
         let vehiculoLeft = 125 * scale;
         let vehiculoRight = 365 * scale;
         let ubCenter = 374 * scale;
+        let ubLeft = Infinity;
         let tipoCenter = 408 * scale;
         let patenteCenter = 446 * scale;
         let anioCenter = 488 * scale;
@@ -923,7 +924,10 @@ export class PdfService {
           const tText = token.text.toUpperCase();
           const tCenter = token.x + token.width / 2;
 
-          if (tText.includes('UB')) ubCenter = tCenter;
+          if (/^UB\b/.test(tText.trim())) {
+            ubCenter = tCenter;
+            ubLeft = token.x;
+          }
           if (tText.includes('TIPO')) tipoCenter = tCenter;
           if (tText.includes('PATENTE') || tText.includes('DOMINIO')) patenteCenter = tCenter;
           if (tText.includes('AÑO') || tText.includes('ANO')) anioCenter = tCenter;
@@ -935,11 +939,14 @@ export class PdfService {
         }
 
         const ordenMax = Math.min(90 * scale, vehiculoLeft * 0.72);
+        // Corte entre "unidad" y "Ub": justo antes de donde arranca el encabezado Ub.
+        // (En la lista V2 la columna Ub quedó más a la izquierda y la letra A/S/P caía dentro del nombre.)
+        const vehUbCut = Math.min((vehiculoRight + ubCenter) / 2, ubLeft - 3 * scale);
         return {
           orden: { min: 0, max: ordenMax },
           prefijo: { min: ordenMax, max: vehiculoLeft },
-          vehiculo: { min: vehiculoLeft, max: (vehiculoRight + ubCenter) / 2 },
-          ub: { min: (vehiculoRight + ubCenter) / 2, max: (ubCenter + tipoCenter) / 2 },
+          vehiculo: { min: vehiculoLeft, max: vehUbCut },
+          ub: { min: vehUbCut, max: (ubCenter + tipoCenter) / 2 },
           tipo: { min: (ubCenter + tipoCenter) / 2, max: (tipoCenter + patenteCenter) / 2 },
           patente: { min: (tipoCenter + patenteCenter) / 2, max: (patenteCenter + anioCenter) / 2 },
           anio: { min: (patenteCenter + anioCenter) / 2, max: (anioCenter + colorCenter) / 2 },

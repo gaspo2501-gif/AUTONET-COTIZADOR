@@ -16,6 +16,64 @@ export const isBankWithCosts = (entidad?: string) => {
 };
 export const hasBankWithCosts = (data: BoletoData) =>
   (data.operacion.financiaciones || []).some((f) => f.activo && isBankWithCosts(f.entidad));
+/** Entidades que dan crédito PRENDARIO: una sola por unidad (no se puede prendar dos veces). */
+export const PRENDARIO_ENTITIES = ['GALICIA', 'SANTANDER', 'BBVA', 'FRANCES', 'FRANCÉS', 'CREDINET'];
+export const isPrendario = (entidad?: string) => {
+  const e = String(entidad || '').toUpperCase();
+  return PRENDARIO_ENTITIES.some((b) => e.includes(b));
+};
+/** Préstamos personales (BNA, BPN): se pueden sumar a un prendario. */
+export const PERSONAL_LOAN_ENTITIES = ['BNA', 'NACION', 'NACIÓN', 'BPN', 'PROVINCIA DEL NEUQUEN', 'PROVINCIA DEL NEUQUÉN'];
+
+/**
+ * Cómo van las financiaciones en FORMAS DE PAGO:
+ * - El prendario (Galicia, Santander, BBVA/Francés o Credinet) va abajo: "Banco que financia", "En: __ cuotas de __"
+ *   y su monto en "SALDO A FINANCIAR".
+ * - Los préstamos personales (BNA, BPN) y cualquier otra financiación van en las líneas "Cheque c/Bco".
+ * - Si por error hay más de un prendario, el primero va abajo y el resto queda en las líneas de cheque.
+ */
+export function boletoPaymentLayout(data: BoletoData) {
+  let active = (data.operacion.financiaciones || []).filter((f) => f.activo && f.montoFinanciado > 0);
+  if (active.length === 0 && data.operacion.llevaFinanciacion && data.operacion.montoFinanciado) {
+    active = [
+      {
+        id: 'legacy-fin',
+        entidad: data.operacion.entidadFinanciera || 'Financiación',
+        montoFinanciado: data.operacion.montoFinanciado,
+        cuotas: data.operacion.cuotas,
+        valorCuota: data.operacion.valorCuota,
+        activo: true,
+      },
+    ];
+  }
+  const prendario = active.find((f) => isPrendario(f.entidad));
+  const rows = active.filter((f) => f !== prendario);
+  const prendarioCount = active.filter((f) => isPrendario(f.entidad)).length;
+  return { prendario, rows, prendarioCount };
+}
+
+/** Observaciones de la unidad repartidas en las 3 líneas de "OPCIONALES INCLUIDOS EN EL VALOR DE LA VENTA". */
+export function boletoObservacionLines(data: BoletoData, maxChars = 100): string[] {
+  const text = toBoletoText(data.observaciones);
+  if (!text) return [];
+  const words = text.split(' ');
+  const lines: string[] = [];
+  let cur = '';
+  for (const w of words) {
+    if (!cur) cur = w;
+    else if ((cur + ' ' + w).length <= maxChars) cur += ' ' + w;
+    else {
+      lines.push(cur);
+      cur = w;
+    }
+  }
+  if (cur) lines.push(cur);
+  if (lines.length > 3) lines.splice(2, lines.length - 2, lines.slice(2).join(' '));
+  return lines;
+}
+export const BOLETO_OBS_FIELDS = ['Text14', 'Text15', 'Text16'];
+export const BOLETO_SALDO_FINANCIAR_FIELD = 'undefined_2';
+
 export const hasCredinet = (data: BoletoData) =>
   (data.operacion.financiaciones || []).some((f) => f.activo && String(f.entidad || '').toUpperCase().includes('CREDINET'));
 
@@ -325,7 +383,7 @@ export class BoletoPdfService {
    */
   /**
    * Valores de la sección GESTORÍA del boleto.
-   * - PATENTAMIENTO = transferencia, siempre acompañada de la palabra TRANSFERENCIA.
+   * - PATENTAMIENTO = transferencia o solo formularios, según elija el cliente (sale la palabra al lado del valor).
    * - GASTO CREDITICIO y PRENDA solo si hay una financiación activa de BBVA, SANTANDER o GALICIA.
    * - TOTAL = suma de todos los ítems de la sección.
    */
@@ -337,7 +395,7 @@ export class BoletoPdfService {
     const prenda = banco ? n(data.operacion.gastoPrenda) : 0;
     const total = transf + credito + prenda;
     return {
-      patentamiento: transf ? `${this.formatMoneyForPdf(transf)} (TRANSFERENCIA)` : '',
+      patentamiento: transf ? `${this.formatMoneyForPdf(transf)} (${data.operacion.tipoGestoria === 'FORMULARIOS' ? 'FORMULARIOS' : 'TRANSFERENCIA'})` : '',
       gastoCrediticio: this.formatMoneyForPdf(credito),
       prenda: this.formatMoneyForPdf(prenda),
       total: this.formatMoneyForPdf(total),
@@ -610,38 +668,25 @@ export class BoletoPdfService {
       { detailField: 'Text33', amountField: 'Text25' },
     ];
 
-    let activeFinancings = (data.operacion.financiaciones || []).filter(
-      (f) => f.activo && f.montoFinanciado > 0
-    );
-
-    if (activeFinancings.length === 0 && data.operacion.llevaFinanciacion && data.operacion.montoFinanciado) {
-      activeFinancings = [
-        {
-          id: 'legacy-fin',
-          entidad: data.operacion.entidadFinanciera || 'Financiación',
-          montoFinanciado: data.operacion.montoFinanciado,
-          cuotas: data.operacion.cuotas,
-          valorCuota: data.operacion.valorCuota,
-          activo: true,
-        },
-      ];
-    }
-
+    const layout = boletoPaymentLayout(data);
     paymentRows.forEach((row, index) => {
-      if (index < activeFinancings.length) {
-        const fin = activeFinancings[index];
-        const entidad = toBoletoText(fin.entidad);
-        const montoStr = this.formatMoneyForPdf(fin.montoFinanciado);
-
-        if (row.detailField) {
-          drawTextInField(row.detailField, entidad);
-        }
-        drawTextInField(row.amountField, montoStr);
-      }
+      const fin = layout.rows[index];
+      if (!fin) return;
+      if (row.detailField) drawTextInField(row.detailField, toBoletoText(fin.entidad));
+      drawTextInField(row.amountField, this.formatMoneyForPdf(fin.montoFinanciado));
     });
 
-    // CAMPOS ESTRICTAMENTE VACÍOS POR DEFINICIÓN:
-    // "Banco que financia", "Text34", "Text35" -> NO SE DIBUJA NADA
+    // Crédito prendario: "Banco que financia", "En: __ cuotas de __ cada una" y "SALDO A FINANCIAR"
+    if (layout.prendario) {
+      const pr = layout.prendario;
+      drawTextInField(map.operacionBancoFinancia || 'Banco que financia', toBoletoText(pr.entidad));
+      if (pr.cuotas) drawTextInField(map.operacionCuotas || 'Text34', String(pr.cuotas), { align: 'center' });
+      if (pr.valorCuota) drawTextInField(map.operacionValorCuota || 'Text35', this.formatMoneyForPdf(pr.valorCuota), { align: 'center' });
+      drawTextInField(BOLETO_SALDO_FINANCIAR_FIELD, this.formatMoneyForPdf(pr.montoFinanciado));
+    }
+
+    // Observaciones de la unidad -> líneas de "OPCIONALES INCLUIDOS EN EL VALOR DE LA VENTA"
+    boletoObservacionLines(data).forEach((line, i) => drawTextInField(BOLETO_OBS_FIELDS[i], line));
 
     // Checkbox oficial "Me han ofrecido realizar Prueba de Manejo" (campo AcroForm: 'Me han ofrecido realizar')
     // NUNCA marcar Text33 (Text33 corresponde a la fila 6 de Cheque c/Bco)
@@ -800,31 +845,29 @@ export class BoletoPdfService {
       { detailField: 'Text33', amountField: 'Text25' },
     ];
 
-    let activeFinancings = (data.operacion.financiaciones || []).filter(
-      (f) => f.activo && f.montoFinanciado > 0
-    );
-
+    const layout = boletoPaymentLayout(data);
     paymentRows.forEach((row, index) => {
-      if (index < activeFinancings.length) {
-        const fin = activeFinancings[index];
-        const entidad = toBoletoText(fin.entidad);
-        const montoStr = this.formatMoneyForPdf(fin.montoFinanciado);
-        if (row.detailField) {
-          this.setTextIfExists(form, row.detailField, entidad);
-        }
-        this.setTextIfExists(form, row.amountField, montoStr);
+      const fin = layout.rows[index];
+      if (fin) {
+        if (row.detailField) this.setTextIfExists(form, row.detailField, toBoletoText(fin.entidad));
+        this.setTextIfExists(form, row.amountField, this.formatMoneyForPdf(fin.montoFinanciado));
       } else {
-        if (row.detailField) {
-          this.clearFieldIfExists(form, row.detailField);
-        }
+        if (row.detailField) this.clearFieldIfExists(form, row.detailField);
         this.clearFieldIfExists(form, row.amountField);
       }
     });
 
-    // Campos de financiamiento que deben quedar estrictamente vacíos
-    this.clearFieldIfExists(form, 'Banco que financia');
-    this.clearFieldIfExists(form, 'Text34');
-    this.clearFieldIfExists(form, 'Text35');
+    // Crédito prendario
+    {
+      const pr = layout.prendario;
+      const put = (field: string, v: string) => (v ? this.setTextIfExists(form, field, v) : this.clearFieldIfExists(form, field));
+      put(map.operacionBancoFinancia || 'Banco que financia', pr ? toBoletoText(pr.entidad) : '');
+      put(map.operacionCuotas || 'Text34', pr?.cuotas ? String(pr.cuotas) : '');
+      put(map.operacionValorCuota || 'Text35', pr?.valorCuota ? this.formatMoneyForPdf(pr.valorCuota) : '');
+      put(BOLETO_SALDO_FINANCIAR_FIELD, pr ? this.formatMoneyForPdf(pr.montoFinanciado) : '');
+      const obs = boletoObservacionLines(data);
+      BOLETO_OBS_FIELDS.forEach((f, i) => put(f, obs[i] || ''));
+    }
 
     // Gestoría -> Patentamiento (transferencia calculada)
     {
@@ -941,24 +984,7 @@ export class BoletoPdfService {
     addCheck(map.gestoriaGastoCrediticio || 'undefined_6', 'Gestoría - Gasto crediticio', gest.gastoCrediticio);
     addCheck(map.gestoriaPrenda || 'undefined_7', 'Gestoría - Prenda', gest.prenda);
 
-    // Financiaciones activas
-    let activeFinancings = (data.operacion.financiaciones || []).filter(
-      (f) => f.activo && f.montoFinanciado > 0
-    );
-    if (activeFinancings.length === 0 && data.operacion.llevaFinanciacion && data.operacion.montoFinanciado) {
-      activeFinancings = [
-        {
-          id: 'legacy-fin',
-          entidad: data.operacion.entidadFinanciera || 'Financiación',
-          montoFinanciado: data.operacion.montoFinanciado,
-          cuotas: data.operacion.cuotas,
-          valorCuota: data.operacion.valorCuota,
-          activo: true,
-        },
-      ];
-    }
-
-    // Filas dinámicas Cheque c/Bco
+    const layout = boletoPaymentLayout(data);
     const pRows = map.paymentRows || [
       { detailField: 'Text28', amountField: 'Text20' },
       { detailField: 'Text29', amountField: 'Text21' },
@@ -967,33 +993,23 @@ export class BoletoPdfService {
       { detailField: 'Text32', amountField: 'Text24' },
       { detailField: 'Text33', amountField: 'Text25' },
     ];
-
     pRows.forEach((row, idx) => {
-      if (idx < activeFinancings.length) {
-        const fin = activeFinancings[idx];
-        const entidad = toBoletoText(fin.entidad);
-        const montoStr = this.formatMoneyForPdf(fin.montoFinanciado);
-        if (row.detailField) {
-          addCheck(row.detailField, `Cheque c/Bco Fila ${idx + 1} - Entidad (${row.detailField})`, entidad);
-        }
-        addCheck(row.amountField, `Cheque c/Bco Fila ${idx + 1} - Monto (${row.amountField})`, montoStr);
-      } else {
-        if (row.detailField) {
-          addCheck(row.detailField, `Cheque c/Bco Fila ${idx + 1} - Entidad (Vacía)`, '');
-        }
-        addCheck(row.amountField, `Cheque c/Bco Fila ${idx + 1} - Monto (Vacía)`, '');
-      }
+      const fin = layout.rows[idx];
+      if (row.detailField) addCheck(row.detailField, `Cheque c/Bco Fila ${idx + 1} - Entidad (${row.detailField})`, fin ? toBoletoText(fin.entidad) : '');
+      addCheck(row.amountField, `Cheque c/Bco Fila ${idx + 1} - Monto (${row.amountField})`, fin ? this.formatMoneyForPdf(fin.montoFinanciado) : '');
     });
-
-    // Banco que financia, Text34 y Text35 deben quedar estrictamente vacíos
-    addCheck(map.operacionBancoFinancia, 'Banco que financia (Vacío)', '');
-    addCheck(map.operacionCuotas, 'Cuotas Financiación (Text34 - Vacío)', '');
-    addCheck(map.operacionValorCuota, 'Valor de Cuota (Text35 - Vacío)', '');
+    const pr = layout.prendario;
+    addCheck(map.operacionBancoFinancia || 'Banco que financia', 'Banco que financia (prendario)', pr ? toBoletoText(pr.entidad) : '');
+    addCheck(map.operacionCuotas || 'Text34', 'Cuotas del prendario (Text34)', pr?.cuotas ? String(pr.cuotas) : '');
+    addCheck(map.operacionValorCuota || 'Text35', 'Valor de cuota del prendario (Text35)', pr?.valorCuota ? this.formatMoneyForPdf(pr.valorCuota) : '');
+    addCheck(BOLETO_SALDO_FINANCIAR_FIELD, 'Saldo a financiar (prendario)', pr ? this.formatMoneyForPdf(pr.montoFinanciado) : '');
+    const obs = boletoObservacionLines(data);
+    BOLETO_OBS_FIELDS.forEach((f, i) => addCheck(f, `Opcionales / observaciones línea ${i + 1}`, obs[i] || ''));
 
     // Gestoría -> Patentamiento
     addCheck(
       map.gestoriaPatentamiento || 'undefined_9',
-      'Gestoría - Patentamiento (Transferencia)',
+      `Gestoría - Patentamiento (${data.operacion.tipoGestoria === 'FORMULARIOS' ? 'Formularios' : 'Transferencia'})`,
       gest.patentamiento
     );
 

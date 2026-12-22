@@ -173,7 +173,7 @@ export const CommissionsView: React.FC<CommissionsViewProps> = ({
     if (level === 3) {
       return (
         <span className="px-2 py-0.5 rounded-full text-[10px] font-black tracking-wider uppercase bg-amber-100 text-amber-900 border border-amber-300">
-          Nivel 3 (80%)
+          Nivel 3 (60%)
         </span>
       );
     }

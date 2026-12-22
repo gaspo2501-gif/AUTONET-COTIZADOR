@@ -30,6 +30,8 @@ import { BoletoData, BoletoCompanyKey, BoletoDiagnosticReport, BoletoFinancingEn
 import { resolveCompanyFromVehicle, BOLETO_TEMPLATES_CONFIG } from '../../config/boletoTemplates';
 import { boletoPdfService, isBankWithCosts, hasCredinet } from '../../services/boletoPdfService';
 import { uifPdfService } from '../../services/uifPdfService';
+import { buildCesionFondosPdf, mergePdfs } from '../../services/cesionFondosPdf';
+import { montoCesionSugerido } from './TitularDistintoSection';
 import { BoletoForm } from './BoletoForm';
 import { BoletoSaleSection } from './BoletoSaleSection';
 import { boletoSaleService, saleOptionsFromBoleto } from '../../services/boletoSaleService';
@@ -44,6 +46,8 @@ interface BoletoModalProps {
   sellerName?: string;
   /** Datos de un boleto ya generado (para reabrirlo desde el historial). */
   initialData?: BoletoData;
+  /** Dentro de la ventana de unidad (sin fondo oscuro ni cabecera propia) */
+  embedded?: boolean;
 }
 
 export const BoletoModal: React.FC<BoletoModalProps> = (props) => {
@@ -57,6 +61,7 @@ const BoletoModalInner: React.FC<BoletoModalProps & { vehicle: Vehicle }> = ({
   budget,
   financingAlternatives = [],
   initialData,
+  embedded = false,
 }) => {
 
   const companyKey = resolveCompanyFromVehicle(vehicle);
@@ -103,6 +108,17 @@ const BoletoModalInner: React.FC<BoletoModalProps & { vehicle: Vehicle }> = ({
           valorCuota: opt.montoCuota,
           activo: idx === 0,
         });
+        // Financiación combinada: la segunda entidad entra como otra línea, activa junto con la primera
+        if (opt.combinada && opt.combinada.entidad && Number(opt.combinada.montoFinanciado) > 0) {
+          initialFinanciaciones.push({
+            id: `${opt.id || `fin-init-${idx}`}-comb`,
+            entidad: opt.combinada.entidad,
+            montoFinanciado: Number(opt.combinada.montoFinanciado),
+            cuotas: opt.combinada.cuotas,
+            valorCuota: opt.combinada.montoCuota,
+            activo: idx === 0,
+          });
+        }
       });
     } else if (budget?.opcionSeleccionada) {
       initialFinanciaciones.push({
@@ -120,7 +136,13 @@ const BoletoModalInner: React.FC<BoletoModalProps & { vehicle: Vehicle }> = ({
     // Gastos de gestoría (solo BBVA / Santander / Galicia): se toman de la alternativa activa
     const allOptions = financingAlternatives.length ? financingAlternatives : budget?.financiacion?.opciones || [];
     const activeOpt = allOptions.find((o) => initialFinanciaciones.some((f) => f.activo && f.id === o.id)) || (financingAlternatives.length ? allOptions[0] : undefined);
-    const bankCosts = activeOpt && isBankWithCosts(activeOpt.entidad) ? activeOpt : undefined;
+    // En una combinada, los gastos de gestoría son los de la parte que es banco con gastos (Galicia/Santander/BBVA)
+    const bankCosts =
+      activeOpt && isBankWithCosts(activeOpt.entidad)
+        ? activeOpt
+        : activeOpt?.combinada && isBankWithCosts(activeOpt.combinada.entidad)
+          ? { ...activeOpt, ...activeOpt.combinada }
+          : undefined;
     const toma = budget?.tomaUsado;
     const llevaFinanc = initialFinanciaciones.some((f) => f.activo);
 
@@ -248,7 +270,7 @@ const BoletoModalInner: React.FC<BoletoModalProps & { vehicle: Vehicle }> = ({
     return [suggestCuil(c.dni || '', 'M'), suggestCuil(c.dni || '', 'F')].filter((x, i, a): x is string => !!x && a.indexOf(x) === i);
   }, [boletoData.cliente]);
 
-  useModalBehavior(onClose);
+  useModalBehavior(embedded ? undefined : onClose);
 
   const recordGenerated = () => {
     const rec = boletoHistoryService.save({
@@ -381,20 +403,36 @@ const BoletoModalInner: React.FC<BoletoModalProps & { vehicle: Vehicle }> = ({
     }
   };
 
+  /**
+   * El PDF a descargar / imprimir. Con "el crédito lo saca otra persona" activado, sale todo junto:
+   * boleto del titular + boleto del solicitante del crédito + nota de cesión de fondos.
+   */
+  const titularDistintoOn = Boolean(boletoData.titularDistinto?.activo && boletoData.titularDistinto.solicitante?.nombreCompleto?.trim());
+  const buildOutputPdf = async (): Promise<Uint8Array> => {
+    const titular = await boletoPdfService.generateBoletoPdf(companyKey!, boletoData, customTemplateBytes);
+    if (!titularDistintoOn) return titular;
+    const td = boletoData.titularDistinto!;
+    const solicitante = await boletoPdfService.generateBoletoPdf(companyKey!, { ...boletoData, cliente: td.solicitante }, customTemplateBytes);
+    const monto = td.montoCesion || montoCesionSugerido(boletoData);
+    const nota = await buildCesionFondosPdf(boletoData, BOLETO_TEMPLATES_CONFIG[companyKey!]?.displayName || String(companyKey), monto);
+    return mergePdfs([titular, solicitante, nota]);
+  };
+
   // Descarga directa del PDF oficial completado
   const handleDownloadPdf = async (): Promise<boolean> => {
     if (!companyKey) return false;
     try {
       setIsActionLoading(true);
       setActionError(null);
-      const pdfBytes = await boletoPdfService.generateBoletoPdf(companyKey, boletoData, customTemplateBytes);
+      const pdfBytes = await buildOutputPdf();
       const blob = new Blob([pdfBytes], { type: 'application/pdf' });
       const blobUrl = URL.createObjectURL(blob);
-      const fileName = boletoPdfService.getSanitizedFilename(
+      const baseName = boletoPdfService.getSanitizedFilename(
         companyKey,
         boletoData.cliente.nombreCompleto || 'CLIENTE',
         vehicle.patente || 'UNIDAD'
       );
+      const fileName = titularDistintoOn ? baseName.replace(/^BOLETO_/, 'BOLETOS_Y_CESION_') : baseName;
 
       const link = document.createElement('a');
       link.href = blobUrl;
@@ -421,7 +459,7 @@ const BoletoModalInner: React.FC<BoletoModalProps & { vehicle: Vehicle }> = ({
     try {
       setIsActionLoading(true);
       setActionError(null);
-      const pdfBytes = await boletoPdfService.generateBoletoPdf(companyKey, boletoData, customTemplateBytes);
+      const pdfBytes = await buildOutputPdf();
       const blob = new Blob([pdfBytes], { type: 'application/pdf' });
       const blobUrl = URL.createObjectURL(blob);
 
@@ -462,8 +500,8 @@ const BoletoModalInner: React.FC<BoletoModalProps & { vehicle: Vehicle }> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-950/80 backdrop-blur-xs overflow-y-auto print:hidden">
-      <div className="bg-white rounded-2xl shadow-2xl max-w-5xl w-full max-h-[96vh] flex flex-col overflow-hidden border border-slate-200">
+    <div className={embedded ? 'h-full min-h-0 flex flex-col' : 'fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-950/80 backdrop-blur-xs overflow-y-auto print:hidden'}>
+      <div className={embedded ? 'bg-white w-full flex-1 min-h-0 flex flex-col overflow-hidden [&>*:first-child]:hidden' : 'bg-white rounded-2xl shadow-2xl max-w-5xl w-full max-h-[96vh] flex flex-col overflow-hidden border border-slate-200'}>
         
         {/* ENCABEZADO CON EMPRESA / PATENTE / UNIDAD */}
         <div className="px-5 py-4 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 shrink-0">
@@ -858,7 +896,7 @@ const BoletoModalInner: React.FC<BoletoModalProps & { vehicle: Vehicle }> = ({
                   ) : (
                     <Download className="w-4 h-4 text-white" />
                   )}
-                  <span>Descargar PDF</span>
+                  <span>{titularDistintoOn ? 'Descargar 2 boletos + cesión' : 'Descargar PDF'}</span>
                 </button>
 
                 {hasCredinet(boletoData) && (
@@ -869,7 +907,7 @@ const BoletoModalInner: React.FC<BoletoModalProps & { vehicle: Vehicle }> = ({
                       try {
                         setIsActionLoading(true);
                         setActionError(null);
-                        await uifPdfService.download(boletoData);
+                        await uifPdfService.download(titularDistintoOn ? { ...boletoData, cliente: boletoData.titularDistinto!.solicitante } : boletoData);
                       } catch (err: any) {
                         setActionError(err?.message || 'No se pudo generar la planilla UIF.');
                       } finally {

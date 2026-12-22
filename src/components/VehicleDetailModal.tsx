@@ -13,17 +13,20 @@ import {
   Tag,
   Building2,
   Share2,
-  Check
+  Check,
+  FileText,
 } from 'lucide-react';
 import { Vehicle, VehicleStatus, ProvinceTransfer } from '../types/stock';
 import { formatCurrency, formatKm } from '../utils/formatters';
 import { getSituacionOperativaInfo, getEmpresaBadgeClass } from '../utils/autonetHelpers';
-import { quoteService } from '../services/quoteService';
 import { stockService } from '../services/stockService';
 import { isCriticalVehicle } from '../utils/critical';
 import { normalizePatent } from '../utils/vehicleIdentity';
 import { VehicleQuoteModal } from './VehicleQuoteModal';
 import { VehicleQuickPanel } from './consultas/VehicleQuickPanel';
+import { VehiclePhotosPanel } from './unidad/VehiclePhotosPanel';
+import { ProformaPanel } from './unidad/ProformaPanel';
+import { quoteService } from '../services/quoteService';
 
 interface VehicleDetailModalProps {
   vehicle: Vehicle | null;
@@ -37,6 +40,7 @@ interface VehicleDetailModalProps {
   isComparing?: boolean;
   compareFull?: boolean;
   onToggleCompare?: (vehicle: Vehicle) => void;
+  onToast?: (t: string, type?: 'success' | 'info' | 'warn') => void;
 }
 
 export const VehicleDetailModal: React.FC<VehicleDetailModalProps> = ({
@@ -51,8 +55,19 @@ export const VehicleDetailModal: React.FC<VehicleDetailModalProps> = ({
   isComparing,
   compareFull,
   onToggleCompare,
+  onToast,
 }) => {
   const [isQuoteModalOpen, setIsQuoteModalOpen] = useState(false);
+  const [showProforma, setShowProforma] = useState(false);
+  const proformaRef = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    if (showProforma) proformaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [showProforma]);
+  const lastBudget = React.useMemo(() => {
+    if (!vehicle) return null;
+    const p = normalizePatent(vehicle.patente);
+    return quoteService.getBudgetHistory().filter((b) => normalizePatent(b.vehiculo?.patente || '') === p).sort((a, b) => b.fechaEmision.localeCompare(a.fechaEmision))[0] || null;
+  }, [vehicle, showProforma]);
   const [copiedShare, setCopiedShare] = useState(false);
 
   // Escape para cerrar + bloqueo del scroll de fondo
@@ -111,8 +126,10 @@ export const VehicleDetailModal: React.FC<VehicleDetailModalProps> = ({
             </button>
           </div>
 
-          {/* Cuerpo del Modal scrollable (Sin fotos, limpio y ordenado) */}
+          {/* Cuerpo del Modal scrollable */}
           <div className="p-6 overflow-y-auto space-y-6">
+            {/* Fotos: de la web o, si no tiene, del peritaje del CRM */}
+            <VehiclePhotosPanel vehicle={vehicle} />
             
             {/* Banner de Estado y Precio */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-xl bg-slate-900 text-white">
@@ -312,6 +329,16 @@ export const VehicleDetailModal: React.FC<VehicleDetailModalProps> = ({
               />
             )}
 
+            {/* Proforma BPN de esta unidad */}
+            {showProforma && (
+              <div ref={proformaRef} className="rounded-xl border border-slate-200 p-4">
+                <div className="flex items-center justify-between mb-3">
+                  <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider">Proforma BPN</h3>
+                  <button type="button" onClick={() => setShowProforma(false)} className="text-[12px] font-semibold text-slate-500 hover:text-slate-800">Cerrar</button>
+                </div>
+                <ProformaPanel vehicle={vehicle} budget={lastBudget} onToast={onToast || (() => undefined)} />
+              </div>
+            )}
           </div>
 
           {/* Footer con Acciones Requeridas:
@@ -359,6 +386,18 @@ export const VehicleDetailModal: React.FC<VehicleDetailModalProps> = ({
               >
                 {copiedShare ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Share2 className="w-3.5 h-3.5" />}
                 <span>{copiedShare ? '¡Copiado!' : 'Compartir'}</span>
+              </button>
+
+              {/* Proforma para el Banco Provincia del Neuquén */}
+              <button
+                type="button"
+                id="modal-btn-proforma"
+                onClick={() => setShowProforma((x) => !x)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-100 text-xs font-semibold transition-colors"
+                title="Factura proforma para créditos del BPN"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>Proforma BPN</span>
               </button>
             </div>
 

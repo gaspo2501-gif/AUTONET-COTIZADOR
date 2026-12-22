@@ -23,7 +23,7 @@ export const TIER_FACTORS: Record<CommissionLevel, number> = {
   0: 0,
   1: 0.24,
   2: 0.40,
-  3: 0.80,
+  3: 0.60, // Planilla de comisiones: Nivel 1 24 %, Nivel 2 40 %, Nivel 3 60 %
 };
 
 export const MONTH_NAMES = [

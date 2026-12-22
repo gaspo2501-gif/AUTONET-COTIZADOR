@@ -1,6 +1,6 @@
 import React from 'react';
 import { FileText, Search, Plus, Copy, Check, Eye, Calculator, Trash2, MessageCircle, Clock, User, Phone, AlertTriangle, X, BellRing, TrendingDown, Sparkles } from 'lucide-react';
-import { CommercialBudget, quoteService, BudgetFollowUpStatus, hasTradeIn, tradeInLabel } from '../../services/quoteService';
+import { CommercialBudget, quoteService, BudgetFollowUpStatus, hasTradeIn, tradeInLabel, optionLabel, optionCapital } from '../../services/quoteService';
 import { getBudgetAlerts, todayISO } from '../../utils/budgetAlerts';
 import { Vehicle } from '../../types/stock';
 import { formatCurrency } from '../../utils/formatters';
@@ -245,7 +245,12 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({ vehicles, onOpenBudget
                       <div className="text-[13.5px] font-bold text-slate-900">
                         {a.kind === 'priceDrop' && <>Bajó {formatCurrency(a.diff)} el {unit} de {who}</>}
                         {a.kind === 'sold' && <>Se vendió el {unit} que le presupuestaste a {who}</>}
-                        {a.kind === 'due' && <>Volver a escribirle a {who}{a.overdueDays > 0 ? ` (hace ${a.overdueDays} día${a.overdueDays > 1 ? 's' : ''})` : ''}</>}
+                        {a.kind === 'due' &&
+                          (a.auto ? (
+                            <>Retomar a {who}: {a.auto === 1 ? 'sin respuesta hace 2 días' : 'segundo seguimiento (7 días)'}</>
+                          ) : (
+                            <>Volver a escribirle a {who}{a.overdueDays > 0 ? ` (hace ${a.overdueDays} día${a.overdueDays > 1 ? 's' : ''})` : ''}</>
+                          ))}
                       </div>
                       <div className="text-[12px] text-slate-500 truncate">
                         {b.numeroPresupuesto} · {unit} {b.vehiculo.version} · presupuestado {formatCurrency(b.precioVehiculo)}
@@ -253,7 +258,13 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({ vehicles, onOpenBudget
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5 sm:shrink-0 pl-11 sm:pl-0">
-                    <a href={wa} target="_blank" rel="noopener noreferrer" className="btn btn-sm bg-emerald-600 hover:bg-emerald-700 text-white">
+                    <a
+                      href={wa}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => a.kind === 'due' && quoteService.markFollowUpDone(b, todayISO())}
+                      className="btn btn-sm bg-emerald-600 hover:bg-emerald-700 text-white"
+                    >
                       <MessageCircle className="w-3.5 h-3.5" /> Escribirle
                     </a>
                     {a.kind === 'sold' && onOpenVehicle && (
@@ -400,10 +411,10 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({ vehicles, onOpenBudget
                               .filter((o) => o.entregaMinima !== undefined)
                               .map((o) => (
                                 <span key={o.id} className="inline-flex items-center gap-1.5 text-[11.5px] px-2 py-1 rounded-lg bg-slate-50 border border-slate-200">
-                                  <span className="font-bold text-slate-700">{o.entidad}</span>
+                                  <span className="font-bold text-slate-700">{optionLabel(o)}</span>
                                   <span className="text-slate-500">entrega</span>
                                   <span className="font-extrabold tabular text-slate-900">{formatCurrency(o.entregaMinima || 0)}</span>
-                                  <span className="text-slate-400">· financia {formatCurrency(o.montoFinanciado || 0)}</span>
+                                  <span className="text-slate-400">· financia {formatCurrency(optionCapital(o))}</span>
                                 </span>
                               ))}
                           </div>

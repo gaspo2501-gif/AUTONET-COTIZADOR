@@ -1,6 +1,6 @@
 import React from 'react';
 import { Megaphone, Search, Download, ImagePlus, Globe, CheckCircle2, TrendingDown, Sparkles, Clock, Loader2, X, Undo2, RefreshCw, AlertTriangle } from 'lucide-react';
-import { WebCatalog, WebCatalogVehicle, webCatalogService, webOnlyVehicles, matchWebCatalog, webPatente } from '../../services/webCatalogService';
+import { WebCatalog, WebCatalogVehicle, webCatalogService, webOnlyVehicles, matchWebCatalog, webPatente, webLinkService } from '../../services/webCatalogService';
 import { Vehicle, UpdateHistoryRecord } from '../../types/stock';
 import { stockService } from '../../services/stockService';
 import { publicationsService } from '../../services/publicationsService';
@@ -45,7 +45,7 @@ export const StoriesView: React.FC<Props> = ({ vehicles, webCatalog = null, onTo
     // Sumar lo que detecta la web de Autonet: unidades nuevas (7 días) y bajas de precio (14 días)
     if (webCatalog) {
       const now = Date.now();
-      const { byPlate, unmatched } = matchWebCatalog(vehicles, webCatalog);
+      const { byPlate, unmatched } = matchWebCatalog(vehicles, webCatalog, webLinkService.getAll());
       const pairs: [string, WebCatalogVehicle][] = [...byPlate.entries(), ...unmatched.map((w) => [normalizePatent(webPatente(w)), w] as [string, WebCatalogVehicle])];
       pairs.forEach(([plate, w]) => {
         if (w.firstSeen && now - Date.parse(w.firstSeen) <= 7 * 86_400_000 && !ins.nuevos.has(plate)) ins.nuevos.set(plate, w.firstSeen);
@@ -59,7 +59,7 @@ export const StoriesView: React.FC<Props> = ({ vehicles, webCatalog = null, onTo
     }
     return ins;
   }, [history, webCatalog, vehicles]);
-  const webOnly = React.useMemo(() => webOnlyVehicles(vehicles, webCatalog), [vehicles, webCatalog]);
+  const webOnly = React.useMemo(() => webOnlyVehicles(vehicles, webCatalog, webLinkService.getAll()), [vehicles, webCatalog]);
   const [refreshing, setRefreshing] = React.useState(false);
   const available = React.useMemo(() => vehicles.filter(isAvailableVehicle), [vehicles]);
 

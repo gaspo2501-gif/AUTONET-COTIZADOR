@@ -3,7 +3,7 @@ import { formatCurrency, formatKm } from '../utils/formatters';
 import { ADVISOR_INFO } from '../constants/advisor';
 import { SyncedCollection } from './syncedCollection';
 import { advisorProfileService } from './advisorProfileService';
-import { calcFinancing, financingService } from './financingService';
+import { calcFinancingMulti, financingService } from './financingService';
 
 export interface AdvisorSettings {
   nombre: string;
@@ -32,7 +32,33 @@ export interface FinancingOption {
   gastosOtorgamiento?: number;
   gastosPrenda?: number;
   entregaMinima?: number;
+  /**
+   * Segunda entidad que se SUMA a esta (financiación combinada, ej. Galicia + BNA).
+   * La entrega mínima de la opción ya contempla las dos.
+   */
+  combinada?: FinancingPart;
 }
+
+/** Una parte de una financiación combinada */
+export interface FinancingPart {
+  entidad: string;
+  montoFinanciado?: number;
+  cuotas: number;
+  montoCuota: number;
+  conGastos?: boolean;
+  gastosOtorgamiento?: number;
+  gastosPrenda?: number;
+}
+
+/** Partes de una opción: la principal y, si es combinada, la segunda. */
+export const optionParts = (o: FinancingOption): FinancingPart[] =>
+  o.combinada && o.combinada.entidad?.trim() && Number(o.combinada.montoFinanciado) > 0 ? [o, o.combinada] : [o];
+/** "GALICIA" o "GALICIA + BNA" */
+export const optionLabel = (o: FinancingOption) => optionParts(o).map((p) => p.entidad).join(' + ');
+/** Capital total financiado (suma de las partes) */
+export const optionCapital = (o: FinancingOption) => optionParts(o).reduce((a, p) => a + (Number(p.montoFinanciado) || 0), 0);
+/** Gastos de crédito de todas las partes */
+export const optionGastos = (o: FinancingOption) => optionParts(o).reduce((a, p) => a + (p.gastosOtorgamiento || 0) + (p.gastosPrenda || 0), 0);
 
 export interface FinancingPlan {
   llevaFinanciacion: boolean;
@@ -109,7 +135,14 @@ export interface BudgetFollowUp {
   /** Fecha (YYYY-MM-DD) para volver a contactar. */
   recordarEl?: string;
   nota?: string;
+  /** Veces que se retomó el contacto desde un aviso (0, 1, 2…). */
+  retomados?: number;
+  /** Último día en que se le escribió desde un aviso (YYYY-MM-DD). */
+  ultimoContacto?: string;
 }
+
+/** Avisos automáticos para retomar un presupuesto sin respuesta: a los 2 días y otra vez a los 7. */
+export const AUTO_FOLLOWUP_DAYS = [2, 7];
 
 const BUDGETS_STORAGE_KEY = 'autonet_saved_budgets_v1';
 
@@ -127,24 +160,33 @@ export function enrichFinancingOptions(opciones: FinancingOption[], precio: numb
   return opciones
     .filter((o) => o.entidad?.trim() && (Number(o.montoFinanciado) > 0 || Number(o.montoCuota) > 0))
     .map((o) => {
-      const entity = financingService.findEntity(o.entidad);
-      const r = calcFinancing({
+      const parts = optionParts(o);
+      const ents = parts.map((p) => financingService.findEntity(p.entidad));
+      const r = calcFinancingMulti({
         precioVehiculo: precio,
         transferencia,
-        montoPrestamo: Number(o.montoFinanciado) || 0,
-        cuotas: o.cuotas,
-        valorCuota: o.montoCuota,
-        entity,
+        partes: parts.map((p, i) => ({ montoPrestamo: Number(p.montoFinanciado) || 0, cuotas: p.cuotas, valorCuota: p.montoCuota, entity: ents[i] })),
         redondeo: redondeoEntrega,
         tomaUsado,
       });
+      const combinada =
+        parts.length > 1
+          ? {
+              ...o.combinada!,
+              entidad: o.combinada!.entidad.trim().toUpperCase(),
+              conGastos: Boolean(ents[1]?.conGastos),
+              gastosOtorgamiento: r.partes[1].otorgamiento,
+              gastosPrenda: r.partes[1].prenda,
+            }
+          : undefined;
       return {
         ...o,
         entidad: o.entidad.trim().toUpperCase(),
-        conGastos: Boolean(entity?.conGastos),
-        gastosOtorgamiento: r.otorgamiento,
-        gastosPrenda: r.prenda,
-        entregaMinima: Number(o.montoFinanciado) > 0 ? r.entregaMinima : undefined,
+        conGastos: Boolean(ents[0]?.conGastos),
+        gastosOtorgamiento: r.partes[0].otorgamiento,
+        gastosPrenda: r.partes[0].prenda,
+        entregaMinima: r.totalFinanciado > 0 ? r.entregaMinima : undefined,
+        combinada,
       };
     });
 }
@@ -175,21 +217,27 @@ export function buildQuoteWhatsAppMessage(p: {
   t += `${LINE}\n`;
   t += `🏁 *TOTAL ESTIMADO OPERACIÓN:* ${formatCurrency(p.total)}\n`;
 
-  const opciones = (p.opciones || []).filter((o) => Number(o.montoFinanciado) > 0);
+  const opciones = (p.opciones || []).filter((o) => optionCapital(o) > 0);
   if (hasTradeIn(p.tomaUsado)) {
     t += `\n🔄 *${tradeInLabel(p.tomaUsado)}* ${formatCurrency(p.tomaUsado.valor)}\n`;
     if (opciones.length === 0) t += `*SALDO A ABONAR* ${formatCurrency(Math.max(0, p.total - p.tomaUsado.valor))}\n`;
   }
   opciones.forEach((o, i) => {
     t += `\n`;
-    if (opciones.length > 1) t += `🏦 *OPCIÓN ${i + 1}: ${o.entidad}*\n`;
-    if (o.conGastos && ((o.gastosOtorgamiento || 0) > 0 || (o.gastosPrenda || 0) > 0)) {
-      t += `Gastos de otorgamiento: ${formatCurrency(o.gastosOtorgamiento || 0)}\n`;
-      t += `Inscripción de prenda: ${formatCurrency(o.gastosPrenda || 0)}\n`;
-    }
+    const parts = optionParts(o);
+    if (opciones.length > 1) t += `🏦 *OPCIÓN ${i + 1}: ${optionLabel(o)}*\n`;
+    else if (parts.length > 1) t += `🏦 *FINANCIACIÓN COMBINADA: ${optionLabel(o)}*\n`;
+    parts.forEach((p) => {
+      if (p.conGastos && ((p.gastosOtorgamiento || 0) > 0 || (p.gastosPrenda || 0) > 0)) {
+        t += `Gastos de otorgamiento${parts.length > 1 ? ` (${p.entidad})` : ''}: ${formatCurrency(p.gastosOtorgamiento || 0)}\n`;
+        t += `Inscripción de prenda${parts.length > 1 ? ` (${p.entidad})` : ''}: ${formatCurrency(p.gastosPrenda || 0)}\n`;
+      }
+    });
     t += `*ENTREGA MÍNIMA* ${formatCurrency(o.entregaMinima || 0)}\n\n`;
-    t += `*CAPITAL FINANCIADO (${o.entidad})* ${formatCurrency(o.montoFinanciado || 0)}\n`;
-    if (o.cuotas > 0 && o.montoCuota > 0) t += `${o.cuotas} cuotas de ${formatCurrency(o.montoCuota)}\n`;
+    parts.forEach((p) => {
+      t += `*CAPITAL FINANCIADO (${p.entidad})* ${formatCurrency(p.montoFinanciado || 0)}\n`;
+      if (p.cuotas > 0 && p.montoCuota > 0) t += `${p.cuotas} cuotas de ${formatCurrency(p.montoCuota)}\n`;
+    });
   });
 
   t += `\n_Aviso: La transferencia se calcula sobre el mayor valor entre el precio de venta y el valor de tabla DNRPA. El importe es estimativo y puede variar según los costos y conceptos aplicables al momento de realizar la transferencia en el Registro Seccional correspondiente._\n`;
@@ -215,6 +263,12 @@ class QuoteService {
   /** Actualiza el seguimiento (estado / recordatorio / nota) de un presupuesto. */
   public updateBudgetFollowUp(budgetId: string, seguimiento: BudgetFollowUp): CommercialBudget | undefined {
     return budgetsStore.update(budgetId, { seguimiento });
+  }
+
+  /** Se le escribió al cliente desde un aviso: cuenta el seguimiento y apaga el aviso hasta el próximo. */
+  public markFollowUpDone(budget: CommercialBudget, today: string): CommercialBudget | undefined {
+    const s = budget.seguimiento || { estado: 'enviado' as const };
+    return budgetsStore.update(budget.id, { seguimiento: { ...s, recordarEl: undefined, retomados: (s.retomados || 0) + 1, ultimoContacto: today } });
   }
 
   /** Actualiza los datos del cliente de un presupuesto ya emitido. */

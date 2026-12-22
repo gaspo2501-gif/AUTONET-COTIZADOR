@@ -18,8 +18,8 @@ import {
 } from 'lucide-react';
 import { Vehicle, ProvinceTransfer } from '../types/stock';
 import { dnrpaService } from '../services/dnrpaService';
-import { CommercialBudget, FinancingOption, quoteService, buildQuoteWhatsAppMessage, enrichFinancingOptions, TradeIn, tradeInLabel } from '../services/quoteService';
-import { financingService, calcFinancing, FinancingEntity } from '../services/financingService';
+import { CommercialBudget, FinancingOption, FinancingPart, quoteService, buildQuoteWhatsAppMessage, enrichFinancingOptions, TradeIn, tradeInLabel } from '../services/quoteService';
+import { financingService, calcFinancingMulti, isPrendarioEntity, FinancingEntity } from '../services/financingService';
 import { whatsappLink } from '../services/messageTemplates';
 import { formatCurrency } from '../utils/formatters';
 import { ADVISOR_INFO } from '../constants/advisor';
@@ -577,23 +577,42 @@ export const VehicleQuoteModal: React.FC<VehicleQuoteModalProps> = ({
                   )}
                   {opcionesFinanciacion.map((opc, idx) => {
                     const entity = financingService.findEntity(opc.entidad);
-                    const r = calcFinancing({
+                    const comb = opc.combinada;
+                    const combEntity = comb ? financingService.findEntity(comb.entidad) : undefined;
+                    const parts = [
+                      { montoPrestamo: opc.montoFinanciado || 0, cuotas: opc.cuotas, valorCuota: opc.montoCuota, entity },
+                      ...(comb ? [{ montoPrestamo: comb.montoFinanciado || 0, cuotas: comb.cuotas, valorCuota: comb.montoCuota, entity: combEntity }] : []),
+                    ];
+                    const r = calcFinancingMulti({
                       precioVehiculo: vehiclePrice,
                       transferencia: transferenciaEstimada,
-                      montoPrestamo: opc.montoFinanciado || 0,
-                      cuotas: opc.cuotas,
-                      valorCuota: opc.montoCuota,
-                      entity,
+                      partes: parts,
                       redondeo: finSettings.redondeoEntrega,
                       tomaUsado: tomaMonto,
                     });
-                    const money = (n: number) => (n > 0 ? new Intl.NumberFormat('es-AR').format(n) : '');
+                    const dosPrendarios = Boolean(comb && isPrendarioEntity(opc.entidad) && isPrendarioEntity(comb.entidad));
+                    const setComb = (patch: Partial<FinancingPart> | null) =>
+                      handleUpdateFinancingOption(opc.id, 'combinada', patch === null ? undefined : { entidad: '', cuotas: 0, montoCuota: 0, ...(comb || {}), ...patch });
+                    const rows: { label: string; amount: number; sign: '+' | '−'; note?: string }[] = [];
+                    [opc, ...(comb ? [comb] : [])].forEach((p, i) => {
+                      const ent = i === 0 ? entity : combEntity;
+                      if (!ent?.conGastos || !(Number(p.montoFinanciado) > 0)) return;
+                      const tag = comb ? ` ${p.entidad.toUpperCase()}` : '';
+                      rows.push({ label: `Otorgamiento${tag} (${ent.otorgamientoPct}% del monto)`, amount: r.partes[i].otorgamiento, sign: '+' });
+                      rows.push({
+                        label: `Inscripción de prenda${tag} (${ent.prendaPct}% de cuotas × valor)`,
+                        amount: r.partes[i].prenda,
+                        sign: '+',
+                        note: r.partes[i].faltanDatosPrenda ? 'faltan cuotas' : undefined,
+                      });
+                    });
                     return (
                       <div key={opc.id} className="bg-white rounded-xl p-3 border border-slate-200 space-y-2.5">
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-bold text-slate-800 text-[11px] uppercase">
                             Opción {idx + 1}
-                            {entity && (
+                            {comb && <span className="ml-2 normal-case font-semibold text-blue-700">combinada</span>}
+                            {entity && !comb && (
                               <span className={`ml-2 normal-case font-semibold ${entity.conGastos ? 'text-amber-700' : 'text-emerald-700'}`}>
                                 {entity.conGastos ? `con gastos (${entity.otorgamientoPct}% + prenda ${entity.prendaPct}%)` : 'sin gastos adicionales'}
                               </span>
@@ -606,107 +625,94 @@ export const VehicleQuoteModal: React.FC<VehicleQuoteModalProps> = ({
                           )}
                         </div>
 
-                        <div className="flex flex-wrap gap-1">
-                          {entities.map((ent) => (
+                        <FinancingPartFields
+                          entities={entities}
+                          entidad={opc.entidad}
+                          monto={opc.montoFinanciado || 0}
+                          cuotas={opc.cuotas}
+                          valorCuota={opc.montoCuota}
+                          conGastos={Boolean(entity?.conGastos)}
+                          onChange={(f, v) => handleUpdateFinancingOption(opc.id, f === 'valorCuota' ? 'montoCuota' : f === 'monto' ? 'montoFinanciado' : f, v)}
+                        />
+
+                        {comb ? (
+                          <div className="rounded-lg border border-blue-200 bg-blue-50/50 p-2.5 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] font-bold text-blue-800">
+                                + Se suma a {opc.entidad || 'la primera entidad'}
+                                {combEntity && (
+                                  <span className={`ml-2 font-semibold ${combEntity.conGastos ? 'text-amber-700' : 'text-emerald-700'}`}>
+                                    {combEntity.conGastos ? `con gastos (${combEntity.otorgamientoPct}% + prenda ${combEntity.prendaPct}%)` : 'sin gastos adicionales'}
+                                  </span>
+                                )}
+                              </span>
+                              <button type="button" onClick={() => setComb(null)} className="text-[11px] font-semibold text-slate-500 hover:text-red-600">
+                                Quitar
+                              </button>
+                            </div>
+                            <FinancingPartFields
+                              entities={entities.filter((e) => e.nombre !== opc.entidad.toUpperCase())}
+                              entidad={comb.entidad}
+                              monto={comb.montoFinanciado || 0}
+                              cuotas={comb.cuotas}
+                              valorCuota={comb.montoCuota}
+                              conGastos={Boolean(combEntity?.conGastos)}
+                              onChange={(f, v) => setComb(f === 'monto' ? { montoFinanciado: v as number } : f === 'valorCuota' ? { montoCuota: v as number } : { [f]: v })}
+                            />
+                            {dosPrendarios && (
+                              <div className="text-[11px] text-red-700 bg-red-50 border border-red-200 rounded-md px-2 py-1.5">
+                                {opc.entidad} y {comb.entidad} son las dos prendarias: no se puede prendar dos veces la misma unidad. Combiná una prendaria con un préstamo personal (BNA, BPN).
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          (opc.montoFinanciado || 0) > 0 && (
                             <button
-                              key={ent.id}
                               type="button"
-                              onClick={() => handleUpdateFinancingOption(opc.id, 'entidad', ent.nombre)}
-                              className={`text-[11px] font-bold px-2 py-1 rounded-lg border ${
-                                opc.entidad.toUpperCase() === ent.nombre ? 'bg-blue-600 border-blue-600 text-white' : 'bg-slate-50 border-slate-200 text-slate-600 hover:border-slate-300'
-                              }`}
+                              onClick={() => setComb({ entidad: '', montoFinanciado: 0, cuotas: 0, montoCuota: 0 })}
+                              className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-700 hover:underline"
+                              title="Para operaciones que usan dos créditos a la vez (ej. Galicia + BNA)"
                             >
-                              {ent.nombre}
+                              <Plus className="w-3.5 h-3.5" /> Combinar con otra entidad
                             </button>
-                          ))}
-                        </div>
+                          )
+                        )}
 
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                          <label className="block">
-                            <span className="block text-[10px] font-bold text-slate-600 mb-0.5 uppercase">Monto a prestar</span>
-                            <input
-                              type="text"
-                              inputMode="numeric"
-                              value={money(opc.montoFinanciado || 0)}
-                              onChange={(e) => {
-                                const raw = e.target.value.replace(/\D/g, '');
-                                handleUpdateFinancingOption(opc.id, 'montoFinanciado', raw ? Number(raw) : 0);
-                              }}
-                              placeholder="Ej. 8.390.000"
-                              className="w-full px-2.5 py-2 rounded-lg border border-slate-300 text-sm font-mono font-bold text-slate-900"
-                            />
-                          </label>
-                          <label className="block">
-                            <span className="block text-[10px] font-bold text-slate-600 mb-0.5 uppercase">
-                              Cuotas {entity?.conGastos ? '*' : '(opcional)'}
-                            </span>
-                            <input
-                              type="text"
-                              inputMode="numeric"
-                              value={opc.cuotas > 0 ? String(opc.cuotas) : ''}
-                              onChange={(e) => {
-                                const raw = e.target.value.replace(/\D/g, '').slice(0, 3);
-                                handleUpdateFinancingOption(opc.id, 'cuotas', raw ? Number(raw) : 0);
-                              }}
-                              placeholder="Ej. 36"
-                              className="w-full px-2.5 py-2 rounded-lg border border-slate-300 text-sm font-mono font-bold text-slate-900"
-                            />
-                          </label>
-                          <label className="block">
-                            <span className="block text-[10px] font-bold text-slate-600 mb-0.5 uppercase">
-                              Valor de cuota {entity?.conGastos ? '*' : '(opcional)'}
-                            </span>
-                            <input
-                              type="text"
-                              inputMode="numeric"
-                              value={money(opc.montoCuota)}
-                              onChange={(e) => {
-                                const raw = e.target.value.replace(/\D/g, '');
-                                handleUpdateFinancingOption(opc.id, 'montoCuota', raw ? Number(raw) : 0);
-                              }}
-                              placeholder="Ej. 420.000"
-                              className="w-full px-2.5 py-2 rounded-lg border border-slate-300 text-sm font-mono font-bold text-slate-900"
-                            />
-                          </label>
-                        </div>
-
-                        {(opc.montoFinanciado || 0) > 0 && (
+                        {r.totalFinanciado > 0 && (
                           <div className="rounded-lg bg-slate-900 text-white p-3 space-y-1 text-[12px]">
                             <div className="flex justify-between text-slate-300">
                               <span>Auto + transferencia</span>
                               <span className="font-mono">{formatCurrency(vehiclePrice + transferenciaEstimada)}</span>
                             </div>
-                            {entity?.conGastos && (
-                              <>
-                                <div className="flex justify-between text-slate-300">
-                                  <span>Otorgamiento ({entity.otorgamientoPct}% del monto)</span>
-                                  <span className="font-mono">+ {formatCurrency(r.otorgamiento)}</span>
-                                </div>
-                                <div className="flex justify-between text-slate-300">
-                                  <span>Inscripción de prenda ({entity.prendaPct}% de cuotas × valor)</span>
-                                  <span className="font-mono">{r.faltanDatosPrenda ? 'faltan cuotas' : `+ ${formatCurrency(r.prenda)}`}</span>
-                                </div>
-                              </>
-                            )}
+                            {rows.map((row) => (
+                              <div key={row.label} className="flex justify-between text-slate-300">
+                                <span>{row.label}</span>
+                                <span className="font-mono">{row.note || `${row.sign} ${formatCurrency(row.amount)}`}</span>
+                              </div>
+                            ))}
                             {tomaMonto > 0 && (
                               <div className="flex justify-between text-slate-300">
                                 <span>{tradeInLabel(tomaUsado)}</span>
                                 <span className="font-mono">− {formatCurrency(tomaMonto)}</span>
                               </div>
                             )}
-                            <div className="flex justify-between text-slate-300">
-                              <span>Capital financiado</span>
-                              <span className="font-mono">− {formatCurrency(opc.montoFinanciado || 0)}</span>
-                            </div>
+                            {[opc, ...(comb ? [comb] : [])]
+                              .filter((p) => Number(p.montoFinanciado) > 0)
+                              .map((p, i) => (
+                                <div key={i} className="flex justify-between text-slate-300">
+                                  <span>Capital financiado{comb ? ` ${p.entidad.toUpperCase() || ''}` : ''}</span>
+                                  <span className="font-mono">− {formatCurrency(p.montoFinanciado || 0)}</span>
+                                </div>
+                              ))}
                             <div className="flex justify-between items-baseline pt-1.5 mt-1 border-t border-slate-700">
-                              <span className="font-extrabold uppercase tracking-wide">Entrega mínima</span>
+                              <span className="font-extrabold uppercase tracking-wide">{comb ? 'Entrega mínima (combinada)' : 'Entrega mínima'}</span>
                               <span className="font-mono font-black text-lg text-emerald-400">{formatCurrency(r.entregaMinima)}</span>
                             </div>
                             {r.entregaMinima !== r.entregaExacta && !r.sinEntrega && (
                               <div className="text-right text-[10.5px] text-slate-400">exacto {formatCurrency(r.entregaExacta)} · redondeado hacia arriba</div>
                             )}
                             {r.faltanDatosPrenda && (
-                              <div className="text-[11px] text-amber-300 pt-1">Para {opc.entidad} cargá cuotas y valor de cuota del simulador: la prenda se calcula con eso.</div>
+                              <div className="text-[11px] text-amber-300 pt-1">Para la entidad con gastos cargá cuotas y valor de cuota del simulador: la prenda se calcula con eso.</div>
                             )}
                           </div>
                         )}
@@ -811,3 +817,52 @@ export const VehicleQuoteModal: React.FC<VehicleQuoteModalProps> = ({
   );
 };
 
+
+/** Campos de una entidad de financiación: entidad, monto, cuotas y valor de cuota. */
+const FinancingPartFields: React.FC<{
+  entities: FinancingEntity[];
+  entidad: string;
+  monto: number;
+  cuotas: number;
+  valorCuota: number;
+  conGastos: boolean;
+  onChange: (field: 'entidad' | 'monto' | 'cuotas' | 'valorCuota', value: string | number) => void;
+}> = ({ entities, entidad, monto, cuotas, valorCuota, conGastos, onChange }) => {
+  const money = (n: number) => (n > 0 ? new Intl.NumberFormat('es-AR').format(n) : '');
+  const num = (v: string, max?: number) => {
+    const raw = v.replace(/\D/g, '');
+    return raw ? Number(max ? raw.slice(0, max) : raw) : 0;
+  };
+  return (
+    <>
+      <div className="flex flex-wrap gap-1">
+        {entities.map((ent) => (
+          <button
+            key={ent.id}
+            type="button"
+            onClick={() => onChange('entidad', ent.nombre)}
+            className={`text-[11px] font-bold px-2 py-1 rounded-lg border ${
+              (entidad || '').toUpperCase() === ent.nombre ? 'bg-blue-600 border-blue-600 text-white' : 'bg-slate-50 border-slate-200 text-slate-600 hover:border-slate-300'
+            }`}
+          >
+            {ent.nombre}
+          </button>
+        ))}
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+        <label className="block">
+          <span className="block text-[10px] font-bold text-slate-600 mb-0.5 uppercase">Monto a prestar</span>
+          <input type="text" inputMode="numeric" value={money(monto)} onChange={(e) => onChange('monto', num(e.target.value))} placeholder="Ej. 8.390.000" className="w-full px-2.5 py-2 rounded-lg border border-slate-300 text-sm font-mono font-bold text-slate-900" />
+        </label>
+        <label className="block">
+          <span className="block text-[10px] font-bold text-slate-600 mb-0.5 uppercase">Cuotas {conGastos ? '*' : '(opcional)'}</span>
+          <input type="text" inputMode="numeric" value={cuotas > 0 ? String(cuotas) : ''} onChange={(e) => onChange('cuotas', num(e.target.value, 3))} placeholder="Ej. 36" className="w-full px-2.5 py-2 rounded-lg border border-slate-300 text-sm font-mono font-bold text-slate-900" />
+        </label>
+        <label className="block">
+          <span className="block text-[10px] font-bold text-slate-600 mb-0.5 uppercase">Valor de cuota {conGastos ? '*' : '(opcional)'}</span>
+          <input type="text" inputMode="numeric" value={money(valorCuota)} onChange={(e) => onChange('valorCuota', num(e.target.value))} placeholder="Ej. 420.000" className="w-full px-2.5 py-2 rounded-lg border border-slate-300 text-sm font-mono font-bold text-slate-900" />
+        </label>
+      </div>
+    </>
+  );
+};

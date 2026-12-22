@@ -54,7 +54,9 @@ export interface BoletoOperacion {
   efectivoAdicional?: number; // Text19
 
   totalOperacion?: number; // undefined / undefined_8
-  patentamiento?: number; // GESTORÍA -> PATENTAMIENTO (valor de transferencia, se imprime con la palabra TRANSFERENCIA)
+  patentamiento?: number; // GESTORÍA -> PATENTAMIENTO (se imprime con la palabra TRANSFERENCIA o FORMULARIOS)
+  /** Qué compra el cliente en gestoría: la transferencia completa o solo los formularios. Por defecto TRANSFERENCIA. */
+  tipoGestoria?: 'TRANSFERENCIA' | 'FORMULARIOS';
   gastoCrediticio?: number; // GESTORÍA -> GASTO CREDITICIO (solo BBVA / SANTANDER / GALICIA)
   gastoPrenda?: number; // GESTORÍA -> PRENDA (solo BBVA / SANTANDER / GALICIA)
 
@@ -134,6 +136,19 @@ export interface BoletoData {
   observaciones?: string;
   uif?: BoletoUifData;
   venta?: BoletoVentaData;
+  /**
+   * Crédito a nombre de OTRA persona (ej. él saca el crédito y la unidad va a nombre de su pareja).
+   * `cliente` es el titular de la unidad; `solicitante` es quien saca el crédito.
+   * Se arman dos boletos (uno por cada uno) y la nota de cesión de fondos que firma el solicitante.
+   */
+  titularDistinto?: BoletoTitularDistinto;
+}
+
+export interface BoletoTitularDistinto {
+  activo: boolean;
+  solicitante: BoletoCliente;
+  /** Monto que transfiere el solicitante y se imputa a la operación del titular */
+  montoCesion?: number;
 }
 
 export interface BoletoPaymentRowMap {

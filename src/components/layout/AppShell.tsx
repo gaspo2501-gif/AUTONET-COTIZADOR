@@ -19,6 +19,7 @@ import {
   X,
   FileCheck2,
   Megaphone,
+  Users,
 } from 'lucide-react';
 import { User } from 'firebase/auth';
 import { SyncStatus } from '../../services/firestoreService';
@@ -31,6 +32,7 @@ export type NavTab =
   | 'ventas'
   | 'comisiones'
   | 'presupuestos'
+  | 'clientes'
   | 'boletos'
   | 'publicidad'
   | 'actualizar'
@@ -50,6 +52,7 @@ interface NavItem {
 export const NAV_ITEMS: NavItem[] = [
   { key: 'stock', label: 'Stock de usados', shortLabel: 'Stock', icon: Car, group: 'comercial', bottom: true },
   { key: 'presupuestos', label: 'Presupuestos', shortLabel: 'Presup.', icon: FileText, group: 'comercial', bottom: true },
+  { key: 'clientes', label: 'Clientes', shortLabel: 'Clientes', icon: Users, group: 'comercial' },
   { key: 'boletos', label: 'Boletos', shortLabel: 'Boletos', icon: FileCheck2, group: 'comercial', bottom: true },
   { key: 'ventas', label: 'Mis ventas', shortLabel: 'Ventas', icon: UserCheck, group: 'comercial', bottom: true },
   { key: 'comisiones', label: 'Comisiones', shortLabel: 'Comisiones', icon: BadgePercent, group: 'comercial' },
@@ -64,6 +67,7 @@ export const TAB_TITLES: Record<NavTab, { title: string; subtitle: string }> = {
   ventas: { title: 'Mis ventas', subtitle: 'Unidades vendidas y datos de facturación' },
   comisiones: { title: 'Comisiones', subtitle: 'Liquidación mensual y proyección de premios' },
   presupuestos: { title: 'Presupuestos', subtitle: 'Seguimiento de lo que enviaste a cada cliente' },
+  clientes: { title: 'Clientes', subtitle: 'Todo lo de cada cliente en un lugar y los que esperan una unidad' },
   boletos: { title: 'Boletos', subtitle: 'Boletos de compraventa generados' },
   publicidad: { title: 'Publicidad', subtitle: 'Historias para Instagram y estados de WhatsApp' },
   actualizar: { title: 'Actualizar stock', subtitle: 'Importar la lista oficial en PDF' },

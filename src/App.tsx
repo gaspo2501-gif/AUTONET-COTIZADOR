@@ -9,7 +9,7 @@ import { authService } from './services/authService';
 import { migrationService } from './services/migrationService';
 import { SyncStatus } from './services/firestoreService';
 import { normalizePatent, isSameVehicle } from './utils/vehicleIdentity';
-import { calculateStockCounts, applyStockFilters, validateVisibleVehiclesIntegrity } from './utils/stockSelectors';
+import { calculateStockCounts, applyStockFilters, validateVisibleVehiclesIntegrity, isAvailableVehicle } from './utils/stockSelectors';
 
 import { AppShell, NavTab } from './components/layout/AppShell';
 import { StockView } from './components/stock/StockView';
@@ -28,7 +28,12 @@ import { BoletoRecord } from './services/boletoHistoryService';
 import { appEvents } from './services/appEvents';
 import { usePersistentState } from './hooks/usePersistentState';
 import { getBudgetAlerts } from './utils/budgetAlerts';
-import { webCatalogService, mergeWebCatalog } from './services/webCatalogService';
+import { webCatalogService, mergeWebCatalog, webLinkService } from './services/webCatalogService';
+import { peritajeService, mergePeritajes, PERITAJE_REMINDER_DAYS } from './services/peritajeService';
+import { PeritajePhotosCard } from './components/ajustes/PeritajePhotosCard';
+import { waitingService, findWaitingMatches } from './services/waitingService';
+import { ClientsView } from './components/clientes/ClientsView';
+import { webOnlyVehicles } from './services/webCatalogService';
 
 // Secciones pesadas: se cargan recién cuando se abren (la app inicia más rápido, sobre todo en el celular)
 const MySalesView = lazy(() => import('./components/MySalesView').then((m) => ({ default: m.MySalesView })));
@@ -64,7 +69,7 @@ const DEFAULT_FILTERS: StockFilters = {
 };
 
 // ---- Navegación por URL (#stock, #ventas…) para que funcione el botón "atrás" del celular ----
-const VALID_TABS: NavTab[] = ['stock', 'ventas', 'comisiones', 'presupuestos', 'boletos', 'publicidad', 'actualizar', 'historial', 'configuracion'];
+const VALID_TABS: NavTab[] = ['stock', 'ventas', 'comisiones', 'presupuestos', 'clientes', 'boletos', 'publicidad', 'actualizar', 'historial', 'configuracion'];
 const tabFromHash = (): NavTab => {
   const h = (typeof window !== 'undefined' ? window.location.hash : '').replace('#', '');
   if (h === 'cotizaciones') return 'presupuestos';
@@ -99,10 +104,37 @@ export default function App() {
       clearInterval(t);
     };
   }, []);
-  const vehicles = useMemo(() => mergeWebCatalog(rawVehicles, webCatalog), [rawVehicles, webCatalog]);
+  const [webLinks, setWebLinks] = useState(() => webLinkService.getAll());
+  useEffect(() => webLinkService.subscribe(setWebLinks), []);
+  // Fotos de peritaje (CRM): se usan cuando la unidad no tiene fotos en la web
+  const [peritajes, setPeritajes] = useState(() => peritajeService.getAll());
+  const [peritajeLinks, setPeritajeLinks] = useState(() => peritajeService.getLinks());
+  useEffect(() => peritajeService.subscribe(setPeritajes), []);
+  useEffect(() => peritajeService.subscribeLinks(setPeritajeLinks), []);
+  // Recordatorio semanal: pedirle a Claude el archivo de peritajes actualizado
+  const peritajeDays = useMemo(() => peritajeService.daysSinceImport(), [peritajes]);
+  const peritajeReminder = peritajeDays === null || peritajeDays >= PERITAJE_REMINDER_DAYS;
+  const vehicles = useMemo(
+    () => mergePeritajes(mergeWebCatalog(rawVehicles, webCatalog, webLinks), peritajes, peritajeLinks),
+    [rawVehicles, webCatalog, webLinks, peritajes, peritajeLinks]
+  );
+  // Clientes en espera: unidades que entraron (PDF o web) y le sirven a alguien
+  const [waitingSearches, setWaitingSearches] = useState(() => waitingService.getAll());
+  useEffect(() => waitingService.subscribe(setWaitingSearches), []);
+  const webOnly = useMemo(() => webOnlyVehicles(vehicles, webCatalog, webLinks), [vehicles, webCatalog, webLinks]);
+  const waitingNews = useMemo(
+    () => findWaitingMatches(waitingSearches, [...vehicles.filter(isAvailableVehicle), ...webOnly]).filter((m) => m.nueva),
+    [waitingSearches, vehicles, webOnly]
+  );
   const [currentTab, setCurrentTab] = useState<NavTab>(tabFromHash);
   const [filters, setFilters] = useState<StockFilters>(DEFAULT_FILTERS);
-  const [selectedVehicle, setSelectedVehicle] = useState<Vehicle | null>(null);
+  const [selectedVehicleRaw, setSelectedVehicle] = useState<Vehicle | null>(null);
+  // La ficha abierta se actualiza sola (ej. al elegir las fotos de la web o vincular un peritaje)
+  const selectedVehicle = useMemo(() => {
+    if (!selectedVehicleRaw) return null;
+    const p = normalizePatent(selectedVehicleRaw.patente);
+    return (p && vehicles.find((v) => normalizePatent(v.patente) === p)) || selectedVehicleRaw;
+  }, [selectedVehicleRaw, vehicles]);
   const [quoteVehicle, setQuoteVehicle] = useState<Vehicle | null>(null);
   const [activeBudget, setActiveBudget] = useState<CommercialBudget | null>(null);
   const [soldModalVehicle, setSoldModalVehicle] = useState<Vehicle | null>(null);
@@ -349,7 +381,7 @@ export default function App() {
         <AppShell
           currentTab={currentTab}
           onSelectTab={navigate}
-          badges={{ stock: stockCounts.disponible, ventas: stockCounts.misVentas, presupuestos: budgetAlertCount }}
+          badges={{ stock: stockCounts.disponible, ventas: stockCounts.misVentas, presupuestos: budgetAlertCount, clientes: new Set(waitingNews.map((m) => m.search.id)).size || undefined }}
           syncStatus={syncStatus}
           user={currentUser}
           onLoginClick={() => setShowLoginModal(true)}
@@ -360,6 +392,19 @@ export default function App() {
           onOpenSearch={() => setPaletteOpen(true)}
         >
           <div key={currentTab} className="anim-fade">
+            {currentTab === 'stock' && peritajeReminder && (
+              <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-[13px] text-amber-900 flex flex-wrap items-center gap-3">
+                <span className="flex-1 min-w-[220px]">
+                  {peritajeDays === null
+                    ? 'Todavía no cargaste las fotos de peritaje del CRM.'
+                    : `Hace ${peritajeDays} días que no actualizás las fotos de peritaje.`}{' '}
+                  Pedile a Claude el archivo actualizado y cargalo en Configuración.
+                </span>
+                <button type="button" onClick={() => navigate('configuracion')} className="btn btn-secondary btn-sm">
+                  Ir a Configuración
+                </button>
+              </div>
+            )}
             {currentTab === 'stock' && (
               <StockView
                 vehicles={vehicles}
@@ -397,6 +442,18 @@ export default function App() {
                 />
               )}
 
+              {currentTab === 'clientes' && (
+                <ClientsView
+                  initialTab={waitingNews.length ? 'espera' : 'clientes'}
+                  vehicles={vehicles}
+                  webOnly={webOnly}
+                  budgets={budgets}
+                  onOpenVehicle={setSelectedVehicle}
+                  onOpenBudget={setActiveBudget}
+                  onToast={showToast}
+                />
+              )}
+
               {currentTab === 'boletos' && <BoletosView onReopen={reopenBoleto} onToast={showToast} />}
 
               {currentTab === 'publicidad' && <StoriesView vehicles={vehicles} webCatalog={webCatalog} onToast={showToast} />}
@@ -417,6 +474,7 @@ export default function App() {
               {currentTab === 'configuracion' && (
                 <div className="mb-6 space-y-6">
                   <FinancingEntitiesEditor onToast={showToast} />
+                  <PeritajePhotosCard vehicles={vehicles} onToast={showToast} />
                   <MessageTemplatesEditor sampleVehicle={vehicles.find((v) => v.estado === 'Disponible')} onToast={showToast} />
                 </div>
               )}
@@ -479,6 +537,7 @@ export default function App() {
             isComparing={comparePatents.includes(normalizePatent(selectedVehicle.patente))}
             compareFull={comparePatents.length >= 3}
             onToggleCompare={toggleCompare}
+            onToast={showToast}
           />
         )}
 

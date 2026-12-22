@@ -47,6 +47,18 @@ export function validateBoleto(data: BoletoData): BoletoIssue[] {
   }
   if (c.telefono && onlyDigits(c.telefono).length < 8) warn('El teléfono parece incompleto.');
 
+  const td = data.titularDistinto;
+  if (td?.activo) {
+    const s = td.solicitante;
+    if (!s?.nombreCompleto?.trim()) err('Titular distinto: falta el nombre de quien saca el crédito.');
+    if (!s?.dni?.trim()) err('Titular distinto: falta el DNI de quien saca el crédito.');
+    else if (!isValidDni(s.dni)) err(`Titular distinto: el DNI "${s.dni}" no tiene 7 u 8 dígitos.`);
+    if (s?.cuitCuil?.trim() && !isValidCuit(s.cuitCuil)) err(`Titular distinto: el CUIT/CUIL "${s.cuitCuil}" no es válido.`);
+    if (s?.dni && c.dni && onlyDigits(s.dni) === onlyDigits(c.dni)) err('Titular distinto: el solicitante tiene el mismo DNI que el titular.');
+    if (!(Number(td.montoCesion) > 0) && !(data.operacion.financiaciones || []).some((f) => f.activo && Number(f.montoFinanciado) > 0))
+      warn('Titular distinto: no hay monto para la nota de cesión de fondos.');
+  }
+
   const u = data.unidadAdquirida;
   if (u.patente && !isValidPlate(u.patente)) warn(`"${u.patente}" no tiene formato de patente (normal si la unidad es 0 km y aún no está patentada).`);
   if (!u.chasis?.trim()) warn('Falta el número de chasis de la unidad.');

@@ -100,6 +100,17 @@ export class SyncedCollection<T extends SyncedItem> {
     return stamped;
   }
 
+  /** Alta o actualización en tanda (una sola escritura local; en la nube, un documento por registro). */
+  public upsertMany(items: T[]): void {
+    if (!items.length) return;
+    const now = new Date().toISOString();
+    const stamped = items.map((i) => ({ ...i, updatedAt: now }) as T);
+    const byId = new Map(this.readRaw().map((i) => [i.id, i]));
+    stamped.forEach((i) => byId.set(i.id, i));
+    this.writeRaw([...byId.values()]);
+    stamped.forEach((i) => this.push(i));
+  }
+
   public update(id: string, patch: Partial<T>): T | undefined {
     const current = this.readRaw().find((i) => i.id === id);
     if (!current) return undefined;

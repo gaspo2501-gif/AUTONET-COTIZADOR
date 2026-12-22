@@ -1,9 +1,9 @@
-import { CommercialBudget } from '../services/quoteService';
+import { CommercialBudget, AUTO_FOLLOWUP_DAYS } from '../services/quoteService';
 import { Vehicle } from '../types/stock';
 import { isSameVehicle } from './vehicleIdentity';
 
 export type BudgetAlert =
-  | { kind: 'due'; budget: CommercialBudget; overdueDays: number }
+  | { kind: 'due'; budget: CommercialBudget; overdueDays: number; auto?: number }
   | { kind: 'priceDrop'; budget: CommercialBudget; vehicle: Vehicle; diff: number }
   | { kind: 'sold'; budget: CommercialBudget; vehicle: Vehicle };
 
@@ -26,8 +26,17 @@ export function getBudgetAlerts(budgets: CommercialBudget[], vehicles: Vehicle[]
   for (const b of budgets) {
     if (!isOpen(b)) continue;
     const r = b.seguimiento?.recordarEl;
-    if (r && r <= today) {
-      out.push({ kind: 'due', budget: b, overdueDays: Math.round((Date.parse(today) - Date.parse(r)) / 86_400_000) });
+    if (r) {
+      // Recordatorio manual: manda sobre el automático
+      if (r <= today) out.push({ kind: 'due', budget: b, overdueDays: Math.round((Date.parse(today) - Date.parse(r)) / 86_400_000) });
+    } else if (b.seguimiento?.estado !== 'respondio') {
+      // Automático: sin respuesta a los 2 días y otra vez a los 7 (no depende de acordarse)
+      const done = b.seguimiento?.retomados || 0;
+      const step = AUTO_FOLLOWUP_DAYS.at(done);
+      const days = Math.floor((Date.parse(today) - Date.parse(b.fechaEmision.slice(0, 10))) / 86_400_000);
+      if (step !== undefined && days >= step && days <= 21 && b.seguimiento?.ultimoContacto !== today) {
+        out.push({ kind: 'due', budget: b, overdueDays: days - step, auto: done + 1 });
+      }
     }
     if (Date.parse(b.fechaEmision) < cutoff) continue;
     const v = vehicles.find((x) => isSameVehicle(x, b.vehiculo.patente));

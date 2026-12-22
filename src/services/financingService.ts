@@ -107,6 +107,66 @@ export function calcFinancing(i: FinancingInput): FinancingResult {
   };
 }
 
+export interface FinancingPartInput {
+  montoPrestamo?: number;
+  cuotas?: number;
+  valorCuota?: number;
+  entity?: Pick<FinancingEntity, 'conGastos' | 'otorgamientoPct' | 'prendaPct'> | null;
+}
+
+export interface FinancingMultiResult {
+  /** Gastos de cada entidad, en el mismo orden */
+  partes: { otorgamiento: number; prenda: number; faltanDatosPrenda: boolean }[];
+  gastosTotales: number;
+  totalConGastos: number;
+  totalFinanciado: number;
+  entregaExacta: number;
+  entregaMinima: number;
+  faltanDatosPrenda: boolean;
+  sinEntrega: boolean;
+}
+
+/**
+ * FINANCIACIÓN COMBINADA (ej. prendario Galicia + préstamo personal BNA).
+ * Entrega = auto + transferencia + gastos de CADA entidad − suma de los capitales − usado.
+ * Con una sola parte da exactamente lo mismo que calcFinancing.
+ */
+export function calcFinancingMulti(i: {
+  precioVehiculo: number;
+  transferencia: number;
+  partes: FinancingPartInput[];
+  redondeo?: number;
+  tomaUsado?: number;
+}): FinancingMultiResult {
+  const partes = i.partes.map((p) => {
+    const r = calcFinancing({ precioVehiculo: 0, transferencia: 0, montoPrestamo: p.montoPrestamo, cuotas: p.cuotas, valorCuota: p.valorCuota, entity: p.entity });
+    return { otorgamiento: r.otorgamiento, prenda: r.prenda, faltanDatosPrenda: r.faltanDatosPrenda };
+  });
+  const gastosTotales = partes.reduce((a, p) => a + p.otorgamiento + p.prenda, 0);
+  const totalFinanciado = i.partes.reduce((a, p) => a + Math.max(0, p.montoPrestamo || 0), 0);
+  const totalConGastos = Math.max(0, i.precioVehiculo || 0) + Math.max(0, i.transferencia || 0) + gastosTotales;
+  const entregaExacta = totalConGastos - totalFinanciado - Math.max(0, i.tomaUsado || 0);
+  const step = i.redondeo && i.redondeo > 0 ? i.redondeo : 0;
+  const entregaMinima = entregaExacta <= 0 ? 0 : step ? Math.ceil(entregaExacta / step) * step : entregaExacta;
+  return {
+    partes,
+    gastosTotales,
+    totalConGastos,
+    totalFinanciado,
+    entregaExacta,
+    entregaMinima,
+    faltanDatosPrenda: partes.some((p) => p.faltanDatosPrenda),
+    sinEntrega: entregaExacta <= 0,
+  };
+}
+
+/** Entidades de crédito PRENDARIO: no se pueden combinar dos sobre la misma unidad. */
+export const PRENDARIO_NAMES = ['GALICIA', 'SANTANDER', 'BBVA', 'FRANCES', 'FRANCÉS', 'CREDINET'];
+export const isPrendarioEntity = (nombre?: string) => {
+  const e = String(nombre || '').toUpperCase();
+  return PRENDARIO_NAMES.some((b) => e.includes(b));
+};
+
 const norm = (s: string) => s.trim().toUpperCase();
 
 export const financingService = {
