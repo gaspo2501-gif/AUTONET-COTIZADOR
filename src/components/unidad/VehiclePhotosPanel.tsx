@@ -48,16 +48,10 @@ export const VehiclePhotosPanel: React.FC<{ vehicle: Vehicle }> = ({ vehicle }) 
     <section className="space-y-2">
       {fotos.length > 0 ? (
         <>
-          <div className={`relative rounded-xl overflow-hidden bg-slate-100 ${fromPeritaje ? 'aspect-[4/3] sm:aspect-[16/10]' : 'aspect-[2/1]'}`}>
-            {fromPeritaje ? (
-              <>
-                {/* Foto vertical del peritaje: entera, sobre un fondo desenfocado de la misma foto */}
-                <img src={current} alt="" aria-hidden className="absolute inset-0 w-full h-full object-cover blur-2xl scale-110 opacity-70" />
-                <img src={current} alt={`${vehicle.marca} ${vehicle.modelo}`} className="absolute inset-0 w-full h-full object-contain" />
-              </>
-            ) : (
-              <img src={current} alt={`${vehicle.marca} ${vehicle.modelo}`} className="absolute inset-0 w-full h-full object-cover" />
-            )}
+          <div className="relative rounded-xl overflow-hidden bg-slate-100 aspect-[4/3] sm:aspect-[16/10]">
+            {/* La foto se ve ENTERA (sin recortes), sobre un fondo desenfocado de la misma foto */}
+            <img src={current} alt="" aria-hidden className="absolute inset-0 w-full h-full object-cover blur-2xl scale-110 opacity-70" />
+            <img src={current} alt={`${vehicle.marca} ${vehicle.modelo}`} className="absolute inset-0 w-full h-full object-contain" />
             {fotos.length > 1 && (
               <>
                 <button type="button" onClick={() => setIdx((i) => (i - 1 + fotos.length) % fotos.length)} className="absolute left-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full on-photo flex items-center justify-center shadow-sm" aria-label="Foto anterior">
